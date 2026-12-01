@@ -27,7 +27,31 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     name: "write_file",
     title: "Write file",
     category: "Workspace",
-    description: "Modify existing files.",
+    description: "Modify existing files (full overwrite).",
+  },
+  {
+    name: "edit_file",
+    title: "Edit file (surgical)",
+    category: "Workspace",
+    description: "Replace exact text blocks in an existing file.",
+  },
+  {
+    name: "apply_patch",
+    title: "Apply multi-file patch",
+    category: "Workspace",
+    description: "Apply a structured Begin/End Patch across one or more files.",
+  },
+  {
+    name: "undo_edit",
+    title: "Undo last edit",
+    category: "Workspace",
+    description: "Revert the most recent file modification made by LocalBridge.",
+  },
+  {
+    name: "glob_files",
+    title: "Find files (glob)",
+    category: "Workspace",
+    description: "Discover workspace files matching a glob pattern.",
   },
   {
     name: "create_file",
@@ -136,6 +160,30 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     title: "Get diagnostics",
     category: "Execution",
     description: "Read VS Code problems/diagnostics.",
+  },
+  {
+    name: "lsp_document_symbols",
+    title: "LSP document symbols",
+    category: "Workspace",
+    description: "List functions, classes, and symbols in a file.",
+  },
+  {
+    name: "lsp_go_to_definition",
+    title: "LSP go to definition",
+    category: "Workspace",
+    description: "Find symbol definitions via VS Code language servers.",
+  },
+  {
+    name: "lsp_find_references",
+    title: "LSP find references",
+    category: "Workspace",
+    description: "Find symbol references via VS Code language servers.",
+  },
+  {
+    name: "lsp_hover",
+    title: "LSP hover info",
+    category: "Workspace",
+    description: "Get symbol type signature and docs via VS Code language servers.",
   },
   {
     name: "run_tests",

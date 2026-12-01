@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { WorkspaceFilesystem } from "./filesystem.js";
+import { compileGlob } from "./glob.js";
 import { isSensitivePath, normalizeRelativePath } from "./security.js";
 
 const DEFAULT_IGNORE_DIRS = new Set([
@@ -12,6 +13,8 @@ const DEFAULT_IGNORE_DIRS = new Set([
   ".next",
   "target",
   "vendor",
+  ".venv",
+  "__pycache__",
 ]);
 
 export interface SearchMatch {
@@ -20,11 +23,20 @@ export interface SearchMatch {
   text: string;
 }
 
+export interface SearchOptions {
+  allowSensitiveTargets?: boolean;
+  maxFileBytes?: number;
+  isRegex?: boolean;
+  caseSensitive?: boolean;
+  include?: string;
+  maxResults?: number;
+}
+
 export async function searchInWorkspace(
   fsApi: WorkspaceFilesystem,
   query: string,
   scopePath?: string,
-  options?: { allowSensitiveTargets?: boolean; maxFileBytes?: number }
+  options?: SearchOptions
 ): Promise<SearchMatch[]> {
   if (!query.trim()) {
     return [];
@@ -32,10 +44,27 @@ export async function searchInWorkspace(
 
   const allowSensitive = options?.allowSensitiveTargets ?? false;
   const maxFileBytes = options?.maxFileBytes ?? 2 * 1024 * 1024;
+  const maxMatches = Math.min(Math.max(options?.maxResults ?? 200, 1), 500);
+  const caseSensitive = options?.caseSensitive ?? true;
+  const includeMatcher = options?.include?.trim() ? compileGlob(options.include.trim()) : undefined;
+
+  let regex: RegExp | undefined;
+  if (options?.isRegex) {
+    regex = new RegExp(query, caseSensitive ? "" : "i");
+  } else if (!caseSensitive) {
+    query = query.toLowerCase();
+  }
+
+  const matchLine = (line: string): boolean => {
+    if (regex) {
+      return regex.test(line);
+    }
+    return caseSensitive ? line.includes(query) : line.toLowerCase().includes(query);
+  };
+
   /** Use real path so path.relative() is stable when /tmp vs /private/tmp differ (macOS CI). */
   const workspaceRoot = fsApi.rootReal;
   const matches: SearchMatch[] = [];
-  const maxMatches = 500;
 
   if (scopePath) {
     const displayScope = normalizeRelativePath(scopePath);
@@ -46,121 +75,124 @@ export async function searchInWorkspace(
       if (isSensitivePath(displayScope) && !allowSensitive) {
         throw new Error("Sensitive file search requires user approval before reading.");
       }
-      await searchFile(abs, workspaceRoot, query, matches, maxMatches, allowSensitive, maxFileBytes);
+      await searchFile(abs, workspaceRoot, matchLine, matches, maxMatches, allowSensitive, maxFileBytes, includeMatcher);
       return matches;
     }
 
     if (stat.isDirectory()) {
-      await walk(abs, workspaceRoot, query, matches, maxMatches, allowSensitive, maxFileBytes);
+      await walkAndSearch(abs, workspaceRoot, matchLine, matches, maxMatches, allowSensitive, maxFileBytes, includeMatcher);
       return matches;
     }
   }
 
-  await walk(workspaceRoot, workspaceRoot, query, matches, maxMatches, allowSensitive, maxFileBytes);
+  await walkAndSearch(workspaceRoot, workspaceRoot, matchLine, matches, maxMatches, allowSensitive, maxFileBytes, includeMatcher);
   return matches;
 }
 
-async function walk(
-  dir: string,
+async function walkAndSearch(
+  startDir: string,
   workspaceRoot: string,
-  query: string,
+  matchLine: (line: string) => boolean,
   matches: SearchMatch[],
   maxMatches: number,
   allowSensitiveTargets: boolean,
-  maxFileBytes: number
+  maxFileBytes: number,
+  includeMatcher?: RegExp
 ): Promise<void> {
-  if (matches.length >= maxMatches) {
-    return;
-  }
+  const dirQueue: string[] = [startDir];
 
-  let entries;
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
+  while (dirQueue.length > 0 && matches.length < maxMatches) {
+    const dirs = dirQueue.splice(0, 16);
+    const candidateFiles: string[] = [];
 
-  for (const entry of entries) {
-    if (matches.length >= maxMatches) {
-      break;
+    await Promise.all(
+      dirs.map(async (dir) => {
+        if (matches.length >= maxMatches) {
+          return;
+        }
+        let entries;
+        try {
+          entries = await fs.readdir(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (!DEFAULT_IGNORE_DIRS.has(entry.name)) {
+              dirQueue.push(full);
+            }
+          } else if (entry.isFile()) {
+            candidateFiles.push(full);
+          }
+        }
+      })
+    );
+
+    for (let i = 0; i < candidateFiles.length && matches.length < maxMatches; i += 16) {
+      const batch = candidateFiles.slice(i, i + 16);
+      await Promise.all(
+        batch.map((filePath) =>
+          searchFile(
+            filePath,
+            workspaceRoot,
+            matchLine,
+            matches,
+            maxMatches,
+            allowSensitiveTargets,
+            maxFileBytes,
+            includeMatcher
+          )
+        )
+      );
     }
-
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (DEFAULT_IGNORE_DIRS.has(entry.name)) {
-        continue;
-      }
-      await walk(full, workspaceRoot, query, matches, maxMatches, allowSensitiveTargets, maxFileBytes);
-      continue;
-    }
-
-    if (!entry.isFile()) {
-      continue;
-    }
-
-    await searchFile(full, workspaceRoot, query, matches, maxMatches, allowSensitiveTargets, maxFileBytes);
   }
 }
 
 async function searchFile(
   filePath: string,
   workspaceRoot: string,
-  query: string,
+  matchLine: (line: string) => boolean,
   matches: SearchMatch[],
   maxMatches: number,
   allowSensitiveTargets: boolean,
-  maxFileBytes: number
+  maxFileBytes: number,
+  includeMatcher?: RegExp
 ): Promise<void> {
+  if (matches.length >= maxMatches) {
+    return;
+  }
+
   const relativeFile = path.relative(workspaceRoot, filePath).replace(/\\/g, "/");
   if (isSensitivePath(relativeFile) && !allowSensitiveTargets) {
     return;
   }
+  if (includeMatcher && !includeMatcher.test(relativeFile)) {
+    return;
+  }
 
-  let handle: import("node:fs/promises").FileHandle | undefined;
   try {
     const stat = await fs.stat(filePath);
-    if (stat.size > maxFileBytes) {
+    if (stat.size > maxFileBytes || stat.size === 0) {
       return;
     }
-    handle = await fs.open(filePath, "r");
-    const stream = handle.createReadStream({ encoding: "utf8" });
-    let buffer = "";
-    let lineNumber = 0;
-
-    for await (const chunk of stream) {
-      buffer += chunk;
-      let newlineIndex = buffer.indexOf("\n");
-      while (newlineIndex !== -1) {
-        lineNumber += 1;
-        const line = buffer.slice(0, newlineIndex);
-        buffer = buffer.slice(newlineIndex + 1);
-        if (line.includes(query)) {
-          matches.push({
-            file: relativeFile,
-            line: lineNumber,
-            text: line.trimEnd(),
-          });
-          if (matches.length >= maxMatches) {
-            return;
-          }
-        }
-        newlineIndex = buffer.indexOf("\n");
+    const content = await fs.readFile(filePath, "utf8");
+    const lines = content.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx++) {
+      if (matches.length >= maxMatches) {
+        return;
       }
-    }
-
-    if (buffer.length > 0) {
-      lineNumber += 1;
-      if (buffer.includes(query)) {
+      const line = lines[idx];
+      if (matchLine(line)) {
         matches.push({
           file: relativeFile,
-          line: lineNumber,
-          text: buffer.trimEnd(),
+          line: idx + 1,
+          text: line.trimEnd(),
         });
       }
     }
   } catch {
     // Skip unreadable files
-  } finally {
-    await handle?.close();
   }
 }

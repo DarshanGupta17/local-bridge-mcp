@@ -11,6 +11,13 @@ import {
   pathIsExistingFile,
 } from "../workspace/directories.js";
 import { searchInWorkspace } from "../workspace/search.js";
+import { globWorkspaceFiles } from "../workspace/glob.js";
+import {
+  applyPatchHunks,
+  applySurgicalEdit,
+  EditHistoryStore,
+  parseBeginPatch,
+} from "../workspace/editing.js";
 import {
   isSensitiveDirectoryPath,
   isSensitivePath,
@@ -20,6 +27,7 @@ import { PermissionManager } from "../security/permissionManager.js";
 import type { WorkspaceManager } from "../security/workspaceManager.js";
 import type { Logger } from "../logger.js";
 import { registerExecutionTools } from "./executionTools.js";
+import { registerLspTools } from "./lspTools.js";
 
 export interface ToolHandlersContext {
   services: AppServices;
@@ -32,15 +40,20 @@ export interface ToolHandlersContext {
 
 export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): void {
   const security = () => ctx.services.security;
+  const editHistory = new EditHistoryStore(30);
 
   server.registerTool(
     "read_file",
     {
       description:
-        "Read a file from the connected workspace. Normal files are read automatically. Sensitive or database credential files require user approval.",
-      inputSchema: { path: z.string().describe("Workspace-relative file path") },
+        "Read a file from the connected workspace. Supports optional 1-based line offset and limit for fast partial reads.",
+      inputSchema: {
+        path: z.string().describe("Workspace-relative file path"),
+        offset: z.number().int().positive().optional().describe("Optional 1-based start line number"),
+        limit: z.number().int().positive().optional().describe("Optional maximum number of lines to return"),
+      },
     },
-    async ({ path: filePath }) => {
+    async ({ path: filePath, offset, limit }) => {
       return runTool(ctx, "read_file", filePath, async () => {
         const resolved = await security().validateRead(filePath);
         const classification = security().classify(resolved.displayPath);
@@ -54,7 +67,60 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
         if (payload.kind === "binary") {
           return ok(payload.meta);
         }
+        if (offset !== undefined || limit !== undefined) {
+          const lines = payload.content.split(/\r?\n/);
+          const startIdx = Math.max(0, (offset ?? 1) - 1);
+          const count = limit ?? 500;
+          const endIdx = Math.min(lines.length, startIdx + count);
+          const numbered = lines
+            .slice(startIdx, endIdx)
+            .map((line, idx) => `${startIdx + idx + 1}: ${line}`)
+            .join("\n");
+          return ok(
+            `File: ${resolved.displayPath} (lines ${startIdx + 1}-${endIdx} of ${lines.length})\n\n${numbered}`
+          );
+        }
         return ok(`File: ${resolved.displayPath}\n\n${payload.content}`);
+      });
+    }
+  );
+
+  server.registerTool(
+    "glob_files",
+    {
+      description:
+        "Find workspace files matching a glob pattern (e.g. 'src/**/*.ts'), sorted by most recently modified.",
+      inputSchema: {
+        pattern: z.string().describe("Glob pattern (e.g. '**/*.ts', 'src/**/*.{ts,tsx}')"),
+        path: z.string().optional().describe("Optional workspace-relative directory scope"),
+        maxResults: z.number().int().positive().optional().describe("Maximum files to return (default 200)"),
+      },
+    },
+    async ({ pattern, path: scopePath, maxResults }) => {
+      return runTool(ctx, "glob_files", scopePath ?? pattern, async () => {
+        const results: string[] = [];
+        let truncated = false;
+        if (scopePath) {
+          const picked = ctx.workspace.pickRootForRelative(scopePath);
+          const res = await globWorkspaceFiles(picked.fs, pattern, {
+            scopePath: picked.relativePath,
+            maxResults,
+          });
+          results.push(...res.files);
+          truncated = res.truncated;
+        } else {
+          for (const fsApi of ctx.workspace.allFilesystems()) {
+            const res = await globWorkspaceFiles(fsApi, pattern, { maxResults });
+            results.push(...res.files);
+            truncated = truncated || res.truncated;
+          }
+        }
+        if (results.length === 0) {
+          return ok("No matching files found.");
+        }
+        return ok(
+          `${results.join("\n")}${truncated ? "\n\n(Results truncated. Narrow your pattern or scope.)" : ""}`
+        );
       });
     }
   );
@@ -63,13 +129,17 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
     "search_file",
     {
       description:
-        "Search files in the workspace. Sensitive paths are excluded from broad search unless explicitly scoped (with approval).",
+        "Search files in the workspace. Supports regex, case-insensitive search, and glob include filters.",
       inputSchema: {
-        query: z.string().describe("Text to search for"),
+        query: z.string().describe("Text or regex pattern to search for"),
         path: z.string().optional().describe("Optional workspace-relative file or directory scope"),
+        isRegex: z.boolean().optional().describe("Treat query as a regular expression"),
+        caseSensitive: z.boolean().optional().describe("Case-sensitive match (default true)"),
+        include: z.string().optional().describe("Optional glob filter (e.g. '*.ts', 'src/**/*.tsx')"),
+        maxResults: z.number().int().positive().optional().describe("Maximum matches to return (default 200)"),
       },
     },
-    async ({ query, path: scopePath }) => {
+    async ({ query, path: scopePath, isRegex, caseSensitive, include, maxResults }) => {
       return runTool(ctx, "search_file", scopePath ?? "(workspace)", async () => {
         let allowSensitive = false;
         if (scopePath) {
@@ -84,22 +154,25 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
           }
         }
 
+        const searchOpts = {
+          allowSensitiveTargets: allowSensitive,
+          maxFileBytes: ctx.services.security.limits.maxSearchFileSize,
+          isRegex,
+          caseSensitive,
+          include,
+          maxResults,
+        };
+
         const matches: Awaited<ReturnType<typeof searchInWorkspace>> = [];
         if (scopePath) {
           const picked = ctx.workspace.pickRootForRelative(scopePath);
-          const innerScope = picked.relativePath;
-          matches.push(
-            ...(await searchInWorkspace(picked.fs, query, innerScope, {
-              allowSensitiveTargets: allowSensitive,
-              maxFileBytes: ctx.services.security.limits.maxSearchFileSize,
-            }))
-          );
+          matches.push(...(await searchInWorkspace(picked.fs, query, picked.relativePath, searchOpts)));
         } else {
           for (const fsApi of ctx.workspace.allFilesystems()) {
             matches.push(
               ...(await searchInWorkspace(fsApi, query, undefined, {
+                ...searchOpts,
                 allowSensitiveTargets: false,
-                maxFileBytes: ctx.services.security.limits.maxSearchFileSize,
               }))
             );
           }
@@ -144,8 +217,266 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
         await resolved.fs.writeFileAtomic(resolved.relativePath, content, {
           expectedContentHash: contentHashBefore,
         });
+        editHistory.record({
+          path: resolved.displayPath,
+          previousContent: snapshot,
+          existed: true,
+          tool: "write_file",
+          timestamp: Date.now(),
+        });
         ctx.services.context.recordAutomaticFact(`${resolved.displayPath} modified`);
         return ok(`Successfully wrote ${resolved.displayPath}`);
+      });
+    }
+  );
+
+  server.registerTool(
+    "edit_file",
+    {
+      description:
+        "Surgically edit an existing file by replacing old_string with new_string (faster and safer than write_file). Include 3+ lines of context so old_string is unique, or set replace_all: true.",
+      inputSchema: {
+        path: z.string().describe("Workspace-relative file path"),
+        old_string: z.string().describe("Exact text block to replace"),
+        new_string: z.string().describe("Replacement text"),
+        replace_all: z.boolean().optional().describe("Replace all occurrences (default false)"),
+      },
+    },
+    async ({ path: filePath, old_string, new_string, replace_all }) => {
+      return runTool(ctx, "edit_file", filePath, async () => {
+        const resolved = await security().resolvePath(filePath);
+        const snapshot = await resolved.fs.readFileIfExists(resolved.relativePath);
+        if (snapshot === undefined) {
+          throw new LocalBridgeError("FILE_NOT_FOUND", "File not found. Use create_file to create new files.");
+        }
+        const edited = applySurgicalEdit(snapshot, old_string, new_string, replace_all ?? false);
+        security().assertWriteSize(edited.newContent);
+
+        const contentHashBefore = contentSha256(snapshot);
+        const decision = await ctx.permissions.requestWritePermission(
+          resolved.displayPath,
+          snapshot,
+          edited.newContent,
+          "edit_file"
+        );
+        if (decision === "deny") {
+          throw new LocalBridgeError("USER_PERMISSION_DENIED", "Edit denied by the user.");
+        }
+
+        await resolved.fs.writeFileAtomic(resolved.relativePath, edited.newContent, {
+          expectedContentHash: contentHashBefore,
+        });
+        editHistory.record({
+          path: resolved.displayPath,
+          previousContent: snapshot,
+          existed: true,
+          tool: "edit_file",
+          timestamp: Date.now(),
+        });
+        ctx.services.context.recordAutomaticFact(`${resolved.displayPath} edited`);
+        return ok(
+          `Edited ${resolved.displayPath} (${edited.replacements} replacement(s), +${edited.additions}/-${edited.removals} lines)`
+        );
+      });
+    }
+  );
+
+  server.registerTool(
+    "apply_patch",
+    {
+      description:
+        "Apply a multi-file patch in '*** Begin Patch' / '*** End Patch' format (supports '*** Update File:', '*** Add File:', '*** Delete File:').",
+      inputSchema: {
+        patch_text: z.string().describe("Full patch text in Begin/End Patch format"),
+      },
+    },
+    async ({ patch_text }) => {
+      return runTool(ctx, "apply_patch", "(patch)", async () => {
+        const ops = parseBeginPatch(patch_text);
+        if (ops.length === 0) {
+          return ok("Patch contained no operations.");
+        }
+
+        // Phase 1: Validate all paths, compute new contents, and request permissions before mutating
+        const planned: Array<
+          | {
+              kind: "update";
+              displayPath: string;
+              resolved: Awaited<ReturnType<ReturnType<typeof security>["resolvePath"]>>;
+              snapshot: string;
+              newContent: string;
+              hash: string;
+            }
+          | {
+              kind: "add";
+              displayPath: string;
+              resolved: Awaited<ReturnType<ReturnType<typeof security>["resolvePath"]>>;
+              content: string;
+            }
+          | {
+              kind: "delete";
+              displayPath: string;
+              resolved: Awaited<ReturnType<ReturnType<typeof security>["resolvePath"]>>;
+              snapshot: string;
+            }
+        > = [];
+
+        for (const op of ops) {
+          if (op.type === "update") {
+            const resolved = await security().resolvePath(op.path);
+            const snapshot = await resolved.fs.readFileIfExists(resolved.relativePath);
+            if (snapshot === undefined) {
+              throw new LocalBridgeError("FILE_NOT_FOUND", `Patch target not found: ${op.path}`);
+            }
+            const newContent = applyPatchHunks(snapshot, op.hunks);
+            security().assertWriteSize(newContent);
+            const decision = await ctx.permissions.requestWritePermission(
+              resolved.displayPath,
+              snapshot,
+              newContent,
+              "apply_patch"
+            );
+            if (decision === "deny") {
+              throw new LocalBridgeError("USER_PERMISSION_DENIED", `Patch denied for ${resolved.displayPath}.`);
+            }
+            planned.push({
+              kind: "update",
+              displayPath: resolved.displayPath,
+              resolved,
+              snapshot,
+              newContent,
+              hash: contentSha256(snapshot),
+            });
+          } else if (op.type === "add") {
+            security().assertWriteSize(op.content);
+            const resolved = await security().resolvePath(op.path);
+            if (await resolved.fs.fileExists(resolved.relativePath)) {
+              throw new LocalBridgeError("FILE_ALREADY_EXISTS", `File already exists: ${op.path}`);
+            }
+            const decision = await ctx.permissions.requestCreatePermission(resolved.displayPath);
+            if (decision === "deny") {
+              throw new LocalBridgeError("USER_PERMISSION_DENIED", `Patch add denied for ${resolved.displayPath}.`);
+            }
+            planned.push({
+              kind: "add",
+              displayPath: resolved.displayPath,
+              resolved,
+              content: op.content,
+            });
+          } else if (op.type === "delete") {
+            security().assertNotProtected(op.path, "delete");
+            const resolved = await security().resolvePath(op.path);
+            const snapshot = await resolved.fs.readFileIfExists(resolved.relativePath);
+            if (snapshot === undefined) {
+              throw new LocalBridgeError("FILE_NOT_FOUND", `Delete target not found: ${op.path}`);
+            }
+            const decision = await ctx.permissions.requestDeletePermission(resolved.displayPath);
+            if (decision === "deny") {
+              throw new LocalBridgeError("USER_PERMISSION_DENIED", `Patch delete denied for ${resolved.displayPath}.`);
+            }
+            planned.push({
+              kind: "delete",
+              displayPath: resolved.displayPath,
+              resolved,
+              snapshot,
+            });
+          }
+        }
+
+        // Phase 2: Apply planned operations
+        const summary: string[] = [];
+        for (const item of planned) {
+          if (item.kind === "update") {
+            await item.resolved.fs.writeFileAtomic(item.resolved.relativePath, item.newContent, {
+              expectedContentHash: item.hash,
+            });
+            editHistory.record({
+              path: item.displayPath,
+              previousContent: item.snapshot,
+              existed: true,
+              tool: "apply_patch",
+              timestamp: Date.now(),
+            });
+            summary.push(`M ${item.displayPath}`);
+          } else if (item.kind === "add") {
+            const parentDir = parentDirectoryOf(item.resolved.relativePath);
+            const parents =
+              parentDir && parentDir !== "." ? await missingDirectoryChain(item.resolved.fs, parentDir) : [];
+            await item.resolved.fs.createFileWithParentsAtomic(
+              item.resolved.relativePath,
+              item.content,
+              parents
+            );
+            editHistory.record({
+              path: item.displayPath,
+              previousContent: null,
+              existed: false,
+              tool: "apply_patch",
+              timestamp: Date.now(),
+            });
+            summary.push(`A ${item.displayPath}`);
+          } else if (item.kind === "delete") {
+            await item.resolved.fs.deleteFile(item.resolved.relativePath);
+            editHistory.record({
+              path: item.displayPath,
+              previousContent: item.snapshot,
+              existed: true,
+              tool: "apply_patch",
+              timestamp: Date.now(),
+            });
+            summary.push(`D ${item.displayPath}`);
+          }
+        }
+
+        ctx.services.context.recordAutomaticFact(`Patch applied (${summary.length} file(s))`);
+        return ok(`Patch applied:\n${summary.join("\n")}`);
+      });
+    }
+  );
+
+  server.registerTool(
+    "undo_edit",
+    {
+      description:
+        "Revert the most recent file edit made by LocalBridge (optionally scoped to a specific file path).",
+      inputSchema: {
+        path: z.string().optional().describe("Optional workspace-relative file path to undo"),
+      },
+    },
+    async ({ path: filePath }) => {
+      return runTool(ctx, "undo_edit", filePath ?? "(latest)", async () => {
+        const target = filePath ? (await security().resolvePath(filePath)).displayPath : undefined;
+        const snap = editHistory.popLatest(target);
+        if (!snap) {
+          return ok(target ? `No edit history found for ${target}.` : "No edit history available to undo.");
+        }
+        const resolved = await security().resolvePath(snap.path);
+        if (snap.existed && snap.previousContent !== null) {
+          const current = (await resolved.fs.readFileIfExists(resolved.relativePath)) ?? "";
+          const decision = await ctx.permissions.requestWritePermission(
+            resolved.displayPath,
+            current,
+            snap.previousContent,
+            "undo_edit"
+          );
+          if (decision === "deny") {
+            editHistory.record(snap);
+            throw new LocalBridgeError("USER_PERMISSION_DENIED", "Undo denied by the user.");
+          }
+          await resolved.fs.writeFileAtomic(resolved.relativePath, snap.previousContent, {});
+          return ok(`Reverted ${resolved.displayPath} (from ${snap.tool})`);
+        }
+
+        if (await resolved.fs.fileExists(resolved.relativePath)) {
+          const decision = await ctx.permissions.requestDeletePermission(resolved.displayPath);
+          if (decision === "deny") {
+            editHistory.record(snap);
+            throw new LocalBridgeError("USER_PERMISSION_DENIED", "Undo delete denied by the user.");
+          }
+          await resolved.fs.deleteFile(resolved.relativePath);
+          return ok(`Removed newly created ${resolved.displayPath} (from ${snap.tool})`);
+        }
+        return ok(`Nothing to revert for ${resolved.displayPath}.`);
       });
     }
   );
@@ -275,6 +606,7 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
   registerContextTools(server, ctx);
 
   registerExecutionTools(server, ctx);
+  registerLspTools(server, ctx);
 }
 
 function registerGitTools(server: McpServer, ctx: ToolHandlersContext): void {

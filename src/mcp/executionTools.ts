@@ -347,7 +347,7 @@ function registerHttpRequest(server: McpServer, ctx: ToolHandlersContext): void 
         method: z.string(),
         url: z.string(),
         headers: z.record(z.string()).optional(),
-        body: z.string().nullable().optional(),
+        body: z.string().optional(),
         timeout_ms: z.number().int().positive().optional(),
       },
     },

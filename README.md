@@ -1,6 +1,6 @@
 # LocalBridge
 
-**LocalBridge** is a VS Code extension that turns the folder you have open in the editor into a **remote MCP server** your AI tools can call safely. The model stays in Claude, ChatGPT, or another MCP client; **your code, terminal, git state, and diagnostics stay on your machine**. LocalBridge handles authentication, workspace boundaries, sensitive-file rules, and VS Code approval dialogs before anything destructive runs.
+**LocalBridge** is a VS Code extension that turns the folder you have open in the editor into a **remote MCP server** your AI tools can call safely. The model stays in Claude, ChatGPT, Gemini, or another MCP client; **your code, terminal, git state, and diagnostics stay on your machine**. LocalBridge handles authentication, workspace boundaries, sensitive-file rules, and VS Code approval dialogs before anything destructive runs.
 
 **Product site and connection guides:** [https://localbridge.widgetkraft.com](https://localbridge.widgetkraft.com)
 
@@ -27,7 +27,7 @@ LocalBridge is **not** a cloud IDE. The MCP server listens on **localhost**; opt
 ## How connection works
 
 ```
-MCP client (Claude, ChatGPT, …)
+MCP client (Claude, ChatGPT, Gemini, …)
         │  HTTPS + LocalBridge token
         ▼
 Public tunnel (optional)     or     http://127.0.0.1:<port>/mcp
@@ -42,10 +42,15 @@ Your workspace folder(s)
 1. **Open a folder** in VS Code (a real project workspace).
 2. Open the **LocalBridge** activity bar sidebar.
 3. Complete setup if prompted, then click **Start** (connections are **not** auto-started when you only open the sidebar).
-4. Copy the MCP endpoint:
+4. Copy the MCP endpoint or client config:
    - **LocalBridge: Copy MCP Endpoint (with token, for Claude)** — full URL including `access_token` (best for Claude and ChatGPT).
+   - **LocalBridge: Copy MCP Config (for Gemini CLI)** — `mcpServers` JSON snippet (`httpUrl` + `Authorization: Bearer`) for `~/.gemini/settings.json` (or `.gemini/settings.json`).
    - Or **Copy MCP Endpoint** + **Copy MCP Authentication Token** and combine manually.
-5. In your MCP client, add a **remote HTTP** connector using **No sign-in / No OAuth** and paste the **full URL with token**. Step-by-step for each client is on [localbridge.widgetkraft.com](https://localbridge.widgetkraft.com).
+5. In your MCP client:
+   - **Claude / ChatGPT (URL-only)**: add a **remote HTTP** connector using **No sign-in / No OAuth** and paste the **full URL with token**.
+   - **Gemini Web (`gemini.google.com`)**: enable a **Public** tunnel (`ngrok` or `Cloudflare`), go to **Connectors → + Custom → Connect to an MCP server**, paste the **MCP Endpoint** (`https://.../mcp`, without token), leave **Client ID / Client secret** empty (or enter any Client ID), click **Next**, and authorize with your LocalBridge token on the OAuth consent page.
+   - **Gemini CLI**: paste the copied JSON into `~/.gemini/settings.json`.
+   Step-by-step for each client is on [localbridge.widgetkraft.com](https://localbridge.widgetkraft.com).
 
 ### Credentials
 
@@ -174,6 +179,7 @@ Details and client-specific connection troubleshooting: [localbridge.widgetkraft
 | LocalBridge: Open / Show Connector | Open the connector panel. |
 | LocalBridge: Copy MCP Endpoint | URL without token. |
 | LocalBridge: Copy MCP Endpoint (with token, for Claude) | Full authenticated URL for MCP clients. |
+| LocalBridge: Copy MCP Config (for Gemini CLI) | `mcpServers` JSON config for `~/.gemini/settings.json`. |
 | LocalBridge: Copy MCP Authentication Token | Token only. |
 | LocalBridge: Regenerate Authentication Token | Invalidate old clients’ URLs. |
 | LocalBridge: Configure ngrok | Store ngrok authtoken in SecretStorage. |
