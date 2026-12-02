@@ -1,7 +1,7 @@
 {
   "name": "localbridge",
   "displayName": "LocalBridge",
-  "description": "Local Bridge for VS Code: connect Claude, ChatGPT, and other MCP clients to your workspace with authenticated tools for files, git, terminal, tests, and diagnostics.",
+  "description": "Local Bridge for VS Code: connect Claude, ChatGPT, Gemini, and other MCP clients to your workspace with authenticated tools for files, git, terminal, tests, and diagnostics.",
   "version": "1.0.4",
   "publisher": "Darshangupta",
   "license": "LICENSE",
@@ -21,6 +21,8 @@
     "model context protocol",
     "claude",
     "chatgpt",
+    "gemini",
+    "gemini-cli",
     "openai",
     "anthropic",
     "ngrok",
@@ -38,10 +40,6 @@
     "Machine Learning"
   ],
   "activationEvents": [
-    "onView:localbridge.sidebar",
-    "onCommand:localbridge.open",
-    "onCommand:localbridge.start",
-    "onCommand:localbridge.focusSidebar"
   ],
   "main": "./dist/extension.js",
   "vscode:uninstall": "node ./dist/uninstall.js",
@@ -87,6 +85,10 @@
         "title": "LocalBridge: Configure Permissions"
       },
       {
+        "command": "localbridge.toggleTurboMode",
+        "title": "LocalBridge: Toggle Turbo Mode (Auto-Approve All)"
+      },
+      {
         "command": "localbridge.start",
         "title": "LocalBridge: Start"
       },
@@ -105,6 +107,10 @@
       {
         "command": "localbridge.copyAuthenticatedConnectorUrl",
         "title": "LocalBridge: Copy MCP Endpoint (with token, for Claude)"
+      },
+      {
+        "command": "localbridge.copyGeminiConfig",
+        "title": "LocalBridge: Copy MCP Config (for Gemini CLI)"
       },
       {
         "command": "localbridge.showConnector",
@@ -163,6 +169,11 @@
           "type": "boolean",
           "default": true,
           "description": "Require localbridge MCP token on every /mcp request. Set false only if your MCP client cannot send headers or URL tokens (less secure on ngrok)."
+        },
+        "localbridge.turboMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Turbo Mode: automatically approve all LocalBridge file, git, terminal, and localhost HTTP operations without VS Code confirmation dialogs."
         },
         "localbridge.ngrok.enabled": {
           "type": "boolean",
@@ -251,7 +262,7 @@
     "test:ci": "node scripts/ci/run-all.mjs",
     "test:ci:tunnel:ngrok": "tsx scripts/ci/test-tunnel-ngrok.mjs",
     "test:ci:tunnel:cloudflare": "tsx scripts/ci/test-tunnel-cloudflare.mjs",
-    "test": "tsx --test src/workspace/security.test.ts src/workspace/filesystem.test.ts src/workspace/search.test.ts src/workspace/directories.test.ts src/ngrok/config.test.ts src/mcp/clientLabel.test.ts src/auth/authenticationManager.test.ts src/filesystem/contentHash.test.ts src/security/workspaceManager.test.ts src/ui/friendlyError.test.ts src/execution/commandPolicy.test.ts src/execution/outputRedaction.test.ts src/execution/httpClient.test.ts src/execution/commandRunner.test.ts src/execution/processManager.test.ts src/execution/workspaceCwd.test.ts src/mcp/executionIntegration.test.ts src/ngrok/ngrokErrors.test.ts",
+    "test": "tsx --test src/workspace/security.test.ts src/workspace/filesystem.test.ts src/workspace/search.test.ts src/workspace/glob.test.ts src/workspace/editing.test.ts src/workspace/directories.test.ts src/ngrok/config.test.ts src/mcp/clientLabel.test.ts src/mcp/geminiConfig.test.ts src/auth/authenticationManager.test.ts src/auth/oauthServer.test.ts src/filesystem/contentHash.test.ts src/security/workspaceManager.test.ts src/ui/friendlyError.test.ts src/execution/commandPolicy.test.ts src/execution/outputRedaction.test.ts src/execution/httpClient.test.ts src/execution/commandRunner.test.ts src/execution/processManager.test.ts src/execution/workspaceCwd.test.ts src/mcp/executionIntegration.test.ts src/ngrok/ngrokErrors.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

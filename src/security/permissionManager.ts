@@ -21,20 +21,32 @@ export class PermissionManager {
     return this.toolPermissions.isBlocked(toolName);
   }
 
+  isTurboMode(): boolean {
+    return vscode.workspace.getConfiguration("localbridge").get<boolean>("turboMode", false);
+  }
+
+  private checkPolicy(toolName: string, target: string): "allow" | "deny" | "prompt" {
+    const policy = this.toolPermissions.getLevel(toolName);
+    if (policy === "blocked") {
+      this.logPermissionResult(toolName, target, "denied");
+      return "deny";
+    }
+    if (policy === "always_allow" || this.isTurboMode()) {
+      this.logPermissionResult(toolName, target, "granted");
+      return "allow";
+    }
+    return "prompt";
+  }
+
   requestReadPermission(
     relativePath: string,
     owningTool: string = "read_file"
   ): Promise<ReadPermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=${owningTool} path=${relativePath}`);
-      const policy = this.toolPermissions.getLevel(owningTool);
-      if (policy === "blocked") {
-        this.logPermissionResult(owningTool, relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult(owningTool, relativePath, "granted");
-        return "allow-once";
+      const fast = this.checkPolicy(owningTool, relativePath);
+      if (fast !== "prompt") {
+        return fast === "allow" ? "allow-once" : "deny";
       }
       const client = this.clientLabel();
       const choice = await vscode.window.showWarningMessage(
@@ -64,18 +76,14 @@ export class PermissionManager {
   requestWritePermission(
     relativePath: string,
     currentContent: string,
-    newContent: string
+    newContent: string,
+    owningTool: string = "write_file"
   ): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
-      this.log.info(`Permission requested: operation=write_file path=${relativePath}`);
-      const policy = this.toolPermissions.getLevel("write_file");
-      if (policy === "blocked") {
-        this.logPermissionResult("write_file", relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("write_file", relativePath, "granted");
-        return "allow";
+      this.log.info(`Permission requested: operation=${owningTool} path=${relativePath}`);
+      const fast = this.checkPolicy(owningTool, relativePath);
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const sensitive = isSensitivePath(relativePath);
@@ -102,7 +110,7 @@ export class PermissionManager {
           "Cancel"
         );
         const decision = choice === "Allow" ? "allow" : "deny";
-        this.logPermissionResult("write_file", relativePath, decision === "allow" ? "granted" : "denied");
+        this.logPermissionResult(owningTool, relativePath, decision === "allow" ? "granted" : "denied");
         return decision;
       }
 
@@ -128,7 +136,7 @@ export class PermissionManager {
         "Deny"
       );
       const decision = choice === "Allow" ? "allow" : "deny";
-      this.logPermissionResult("write_file", relativePath, decision === "allow" ? "granted" : "denied");
+      this.logPermissionResult(owningTool, relativePath, decision === "allow" ? "granted" : "denied");
       return decision;
     });
   }
@@ -136,14 +144,9 @@ export class PermissionManager {
   requestDeleteDirectoryPermission(preview: DirectoryDeletePreview): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=delete_directory path=${preview.relativePath}`);
-      const policy = this.toolPermissions.getLevel("delete_directory");
-      if (policy === "blocked") {
-        this.logPermissionResult("delete_directory", preview.relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("delete_directory", preview.relativePath, "granted");
-        return "allow";
+      const fast = this.checkPolicy("delete_directory", preview.relativePath);
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const body = formatDeleteDirectoryBody(preview, client);
@@ -163,14 +166,9 @@ export class PermissionManager {
   requestCreatePermission(relativePath: string): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=create_file path=${relativePath}`);
-      const policy = this.toolPermissions.getLevel("create_file");
-      if (policy === "blocked") {
-        this.logPermissionResult("create_file", relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("create_file", relativePath, "granted");
-        return "allow";
+      const fast = this.checkPolicy("create_file", relativePath);
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const sensitive = isSensitivePath(relativePath);
@@ -205,14 +203,9 @@ export class PermissionManager {
   requestCreateDirectoryPermission(relativePath: string): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=create_directory path=${relativePath}`);
-      const policy = this.toolPermissions.getLevel("create_directory");
-      if (policy === "blocked") {
-        this.logPermissionResult("create_directory", relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("create_directory", relativePath, "granted");
-        return "allow";
+      const fast = this.checkPolicy("create_directory", relativePath);
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const sensitive = isSensitivePath(relativePath);
@@ -245,14 +238,9 @@ export class PermissionManager {
   requestSensitiveSearchPermission(relativePath: string): Promise<ReadPermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=search_file path=${relativePath}`);
-      const policy = this.toolPermissions.getLevel("search_file");
-      if (policy === "blocked") {
-        this.logPermissionResult("search_file", relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("search_file", relativePath, "granted");
-        return "allow-once";
+      const fast = this.checkPolicy("search_file", relativePath);
+      if (fast !== "prompt") {
+        return fast === "allow" ? "allow-once" : "deny";
       }
       const client = this.clientLabel();
       const choice = await vscode.window.showWarningMessage(
@@ -283,14 +271,9 @@ export class PermissionManager {
   ): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=${toolName} command=${command.slice(0, 120)}`);
-      const policy = this.toolPermissions.getLevel(toolName);
-      if (policy === "blocked") {
-        this.logPermissionResult(toolName, command.slice(0, 120), "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult(toolName, command.slice(0, 120), "granted");
-        return "allow";
+      const fast = this.checkPolicy(toolName, command.slice(0, 120));
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const preview =
@@ -322,14 +305,9 @@ export class PermissionManager {
   requestHttpPermission(url: string, method: string): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=http_request url=${url}`);
-      const policy = this.toolPermissions.getLevel("http_request");
-      if (policy === "blocked") {
-        this.logPermissionResult("http_request", url, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("http_request", url, "granted");
-        return "allow";
+      const fast = this.checkPolicy("http_request", url);
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const choice = await vscode.window.showWarningMessage(
@@ -355,14 +333,9 @@ export class PermissionManager {
   requestDeletePermission(relativePath: string): Promise<PermissionDecision> {
     return this.runExclusively(async () => {
       this.log.info(`Permission requested: operation=delete_file path=${relativePath}`);
-      const policy = this.toolPermissions.getLevel("delete_file");
-      if (policy === "blocked") {
-        this.logPermissionResult("delete_file", relativePath, "denied");
-        return "deny";
-      }
-      if (policy === "always_allow") {
-        this.logPermissionResult("delete_file", relativePath, "granted");
-        return "allow";
+      const fast = this.checkPolicy("delete_file", relativePath);
+      if (fast !== "prompt") {
+        return fast;
       }
       const client = this.clientLabel();
       const sensitive = isSensitivePath(relativePath);

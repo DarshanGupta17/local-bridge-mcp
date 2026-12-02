@@ -68,6 +68,11 @@ export async function showStatusMenu(connectionService: ConnectionService): Prom
       detail: "Copies URL with access_token query parameter for URL-only clients",
       action: () => connectionService.copyAuthenticatedConnectorUrl(),
     });
+    items.push({
+      label: "$(json) Copy MCP Config (for Gemini CLI)",
+      detail: "Copies mcpServers JSON snippet for ~/.gemini/settings.json",
+      action: () => connectionService.copyGeminiConfig(),
+    });
   }
 
   // Action: Open LocalBridge panel
@@ -75,6 +80,16 @@ export async function showStatusMenu(connectionService: ConnectionService): Prom
     label: "$(layout-sidebar-left) Open LocalBridge",
     detail: "View connection status and configuration",
     action: () => connectionService.showConnectorPanel(),
+  });
+
+  // Action: Toggle Turbo Mode
+  const turbo = connectionService.isTurboMode();
+  items.push({
+    label: turbo ? "$(zap) Turbo Mode: ON (Click to disable)" : "$(zap) Enable Turbo Mode",
+    detail: turbo
+      ? "All file, terminal, and HTTP operations run without VS Code prompts"
+      : "Skip all VS Code approval dialogs for Gemini, Claude, and ChatGPT",
+    action: () => connectionService.toggleTurboMode().then(() => undefined),
   });
 
   // Action: Open Settings

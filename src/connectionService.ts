@@ -11,6 +11,7 @@ import { ConnectorPanel, type ConnectorPanelState, type PanelViewStep } from "./
 import type { AppServices } from "./core/appServices.js";
 import type { ToolPermissionStore } from "./security/toolPermissions.js";
 import { appendTokenToMcpUrl } from "./auth/authenticationManager.js";
+import { buildGeminiCliMcpConfig } from "./mcp/geminiConfig.js";
 
 const SETUP_DOCS_URL =
   "https://ngrok.com/docs/guides/other-guides/using-ngrok-with-vs-code/#install-ngrok";
@@ -33,6 +34,7 @@ export class ConnectionService {
   private lastError: string | undefined;
   private lastWarning: string | undefined;
   private starting = false;
+  private turboModeOverride: boolean | undefined;
 
   constructor(
     context: vscode.ExtensionContext,
@@ -73,9 +75,41 @@ export class ConnectionService {
       localPort: this.mcp?.port,
       connectionMode: this.connectionMode,
       publicProvider: this.publicProvider,
+      turboMode: this.isTurboMode(),
       warning: this.lastWarning,
       error: this.lastError,
     };
+  }
+
+  isTurboMode(): boolean {
+    if (this.turboModeOverride !== undefined) {
+      return this.turboModeOverride;
+    }
+    return vscode.workspace.getConfiguration("localbridge").get<boolean>("turboMode", false);
+  }
+
+  async toggleTurboMode(): Promise<boolean> {
+    const next = !this.isTurboMode();
+    this.turboModeOverride = next;
+    try {
+      await vscode.workspace
+        .getConfiguration("localbridge")
+        .update("turboMode", next, vscode.ConfigurationTarget.Global);
+    } catch (err: unknown) {
+      this.log.error(`Failed to persist turboMode setting: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.log.info(`Turbo Mode ${next ? "ENABLED" : "DISABLED"}`);
+    this.panel.update();
+    if (next) {
+      vscode.window.showInformationMessage(
+        "LocalBridge Turbo Mode ENABLED — Gemini, Claude, and ChatGPT operations will run without approval prompts."
+      );
+    } else {
+      vscode.window.showInformationMessage(
+        "LocalBridge Turbo Mode disabled — normal approval prompts restored."
+      );
+    }
+    return next;
   }
 
   showConnectorPanel(step?: PanelViewStep): void {
@@ -301,18 +335,40 @@ export class ConnectionService {
       vscode.window.showWarningMessage("LocalBridge authentication token is not available.");
       return;
     }
-    const confirm = await vscode.window.showWarningMessage(
-      "This copies your MCP URL with the access token in the query string. Anyone with the URL can use LocalBridge. Paste only into trusted clients (e.g. Claude). Continue?",
-      { modal: true },
-      "Copy URL"
-    );
-    if (confirm !== "Copy URL") {
-      return;
-    }
     const authedUrl = appendTokenToMcpUrl(this.connectorUrl, token);
     await vscode.env.clipboard.writeText(authedUrl);
     vscode.window.showInformationMessage(
-      "Authenticated connector URL copied. In Claude, use Authentication: No sign-in and paste this full URL."
+      "Authenticated connector URL copied to clipboard."
+    );
+  }
+
+  /** Copies a ready-to-paste Gemini CLI (`~/.gemini/settings.json`) MCP config snippet. */
+  async copyGeminiConfig(): Promise<void> {
+    if (!this.connectorUrl) {
+      vscode.window.showWarningMessage("LocalBridge is not connected. Start LocalBridge first.");
+      return;
+    }
+
+    const requireAuth = vscode.workspace
+      .getConfiguration("localbridge")
+      .get<boolean>("mcp.requireAuth", true);
+    let token: string | undefined;
+
+    if (requireAuth) {
+      token = await this.services.auth.getToken();
+      if (!token) {
+        vscode.window.showWarningMessage("LocalBridge authentication token is not available.");
+        return;
+      }
+    }
+
+    const configJson = buildGeminiCliMcpConfig({
+      endpointUrl: this.connectorUrl,
+      token,
+    });
+    await vscode.env.clipboard.writeText(configJson);
+    vscode.window.showInformationMessage(
+      "Gemini CLI MCP config copied to clipboard. Paste into ~/.gemini/settings.json."
     );
   }
 

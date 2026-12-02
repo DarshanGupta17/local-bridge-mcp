@@ -16,6 +16,7 @@ import {
   AuthenticationManager,
   extractAuthToken,
 } from "../auth/authenticationManager.js";
+import { getRequestOrigin, McpOAuthHandler } from "../auth/oauthServer.js";
 
 interface SessionEntry {
   server: McpServer;
@@ -44,6 +45,7 @@ export async function startMcpHttpServer(options: McpServerOptions): Promise<Mcp
   }
   const sessions = new Map<string, SessionEntry>();
   const workspace = services.workspace;
+  const oauth = new McpOAuthHandler({ auth, requireAuth, log });
 
   const createMcpServer = (): {
     server: McpServer;
@@ -130,13 +132,17 @@ export async function startMcpHttpServer(options: McpServerOptions): Promise<Mcp
     }
 
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (url.pathname !== "/mcp") {
-      res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("Not Found");
-      return;
-    }
-
     try {
+      if (await oauth.handleRequest(req, res, url)) {
+        return;
+      }
+
+      if (url.pathname !== "/mcp") {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("Not Found");
+        return;
+      }
+
       if (requireAuth) {
         const token = extractAuthToken(
           req.headers as Record<string, string | string[] | undefined>,
@@ -145,7 +151,11 @@ export async function startMcpHttpServer(options: McpServerOptions): Promise<Mcp
         const valid = await auth.validateToken(token);
         if (!valid) {
           log.info("MCP authentication failed");
-          res.writeHead(401, { "Content-Type": "application/json" });
+          const origin = getRequestOrigin(req);
+          res.writeHead(401, {
+            "Content-Type": "application/json",
+            "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+          });
           res.end(JSON.stringify({ error: "AUTHENTICATION_FAILED", message: "Authentication required." }));
           return;
         }
@@ -224,6 +234,11 @@ export async function startMcpHttpServer(options: McpServerOptions): Promise<Mcp
   });
 
   const port = await listen(server, preferredPort);
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.on("connection", (socket) => {
+    socket.setNoDelay(true);
+  });
   log.info("MCP server started");
   log.info(`Workspace roots: ${workspace.roots.map((r) => r.name).join(", ")}`);
   log.info(`Port: ${port}`);

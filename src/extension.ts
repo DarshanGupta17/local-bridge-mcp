@@ -9,6 +9,7 @@ let connectionService: ConnectionService | undefined;
 let appServices: AppServices | undefined;
 let bootPromise: Promise<void> | undefined;
 let workspaceListenersRegistered = false;
+let didAutoStartOnBoot = false;
 
 const statusBar = new StatusBarController();
 const panel = new ConnectorPanel();
@@ -63,6 +64,10 @@ function registerCommands(context: vscode.ExtensionContext): void {
       })
     ),
     vscode.commands.registerCommand(
+      "localbridge.toggleTurboMode",
+      withBoot(() => connectionService?.toggleTurboMode().then(() => undefined))
+    ),
+    vscode.commands.registerCommand(
       "localbridge.statusMenu",
       withBoot(async () => {
         if (connectionService) {
@@ -92,6 +97,10 @@ function registerCommands(context: vscode.ExtensionContext): void {
       withBoot(() => connectionService?.copyAuthenticatedConnectorUrl())
     ),
     vscode.commands.registerCommand(
+      "localbridge.copyGeminiConfig",
+      withBoot(() => connectionService?.copyGeminiConfig())
+    ),
+    vscode.commands.registerCommand(
       "localbridge.showConnector",
       withBoot(() => connectionService?.showConnectorPanel())
     ),
@@ -107,17 +116,10 @@ function registerCommands(context: vscode.ExtensionContext): void {
           vscode.window.showWarningMessage("LocalBridge authentication token is not available.");
           return;
         }
-        const confirm = await vscode.window.showWarningMessage(
-          "The LocalBridge authentication token grants access to your local MCP server. Treat it like a password. Copy to clipboard?",
-          { modal: true },
-          "Copy"
+        await vscode.env.clipboard.writeText(token);
+        vscode.window.showInformationMessage(
+          "LocalBridge MCP authentication token copied to clipboard."
         );
-        if (confirm === "Copy") {
-          await vscode.env.clipboard.writeText(token);
-          vscode.window.showInformationMessage(
-            "LocalBridge MCP authentication token copied. Configure your MCP client with Authorization: Bearer <token>."
-          );
-        }
       })
     ),
     vscode.commands.registerCommand(
@@ -233,6 +235,18 @@ async function bootstrapAfterSidebarOpen(context: vscode.ExtensionContext): Prom
   }
 
   panel.syncSidebarViewStep(context);
+
+  const hasFolders = Boolean(vscode.workspace.workspaceFolders?.length);
+  const config = vscode.workspace.getConfiguration("localbridge");
+  const autoStart = config.get<boolean>("autoStart", false);
+  const hasCompletedSetup = context.globalState.get<boolean>("localbridge.hasCompletedSetup", false);
+
+  if (!didAutoStartOnBoot && hasFolders && (autoStart || hasCompletedSetup)) {
+    didAutoStartOnBoot = true;
+    await connectionService.start();
+    return;
+  }
+
   statusBar.setStatus("stopped");
   panel.update();
 }
