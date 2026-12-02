@@ -63,7 +63,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
   resolveWebviewView(
     webviewView: vscode.WebviewView,
     _context: vscode.WebviewViewResolveContext,
-    _token: vscode.CancellationToken
+    _token: vscode.CancellationToken,
   ): void {
     this.sidebarView = webviewView;
     webviewView.onDidDispose(() => {
@@ -85,17 +85,24 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       }
       webviewView.webview.options = {
         enableScripts: true,
-        localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, PUBLIC_DIR)],
+        localResourceRoots: [
+          vscode.Uri.joinPath(this.context.extensionUri, PUBLIC_DIR),
+        ],
       };
-      webviewView.webview.onDidReceiveMessage((message: { command: string; [key: string]: unknown }) => {
-        void this.handleWebviewMessage(message);
-      });
+      webviewView.webview.onDidReceiveMessage(
+        (message: { command: string; [key: string]: unknown }) => {
+          void this.handleWebviewMessage(message);
+        },
+      );
       await this.onSidebarOpen?.();
       void this.renderHtml();
     })();
   }
 
-  bindContext(context: vscode.ExtensionContext, connectionService: ConnectionService): void {
+  bindContext(
+    context: vscode.ExtensionContext,
+    connectionService: ConnectionService,
+  ): void {
     this.context = context;
     this.connectionService = connectionService;
     this.permissionStoreSub?.dispose();
@@ -116,7 +123,10 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
 
   /** Sidebar open / visible: welcome until onboarding Continue; then dashboard. */
   syncSidebarViewStep(context: vscode.ExtensionContext): void {
-    const hasCompletedSetup = context.globalState.get<boolean>("localbridge.hasCompletedSetup", false);
+    const hasCompletedSetup = context.globalState.get<boolean>(
+      "localbridge.hasCompletedSetup",
+      false,
+    );
     if (!hasCompletedSetup) {
       if (this.currentStep !== "setup") {
         this.currentStep = "welcome";
@@ -140,11 +150,14 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
   show(
     context: vscode.ExtensionContext,
     connectionService: ConnectionService,
-    initialStep?: PanelViewStep
+    initialStep?: PanelViewStep,
   ): void {
     this.bindContext(context, connectionService);
 
-    const hasCompletedSetup = context.globalState.get<boolean>("localbridge.hasCompletedSetup", false);
+    const hasCompletedSetup = context.globalState.get<boolean>(
+      "localbridge.hasCompletedSetup",
+      false,
+    );
     if (initialStep) {
       this.currentStep = initialStep;
     } else {
@@ -164,19 +177,27 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       {
         enableScripts: true,
         retainContextWhenHidden: true,
-        localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, PUBLIC_DIR)],
-      }
+        localResourceRoots: [
+          vscode.Uri.joinPath(context.extensionUri, PUBLIC_DIR),
+        ],
+      },
     );
 
-    this.panel.iconPath = vscode.Uri.joinPath(context.extensionUri, PUBLIC_DIR, BRAND_ICO);
+    this.panel.iconPath = vscode.Uri.joinPath(
+      context.extensionUri,
+      PUBLIC_DIR,
+      BRAND_ICO,
+    );
 
     this.panel.onDidDispose(() => {
       this.panel = undefined;
     });
 
-    this.panel.webview.onDidReceiveMessage((message: { command: string; [key: string]: unknown }) => {
-      void this.handleWebviewMessage(message);
-    });
+    this.panel.webview.onDidReceiveMessage(
+      (message: { command: string; [key: string]: unknown }) => {
+        void this.handleWebviewMessage(message);
+      },
+    );
 
     context.subscriptions.push(this.panel);
     void this.renderHtml();
@@ -200,7 +221,10 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
     return views;
   }
 
-  private async handleWebviewMessage(message: { command: string; [key: string]: unknown }): Promise<void> {
+  private async handleWebviewMessage(message: {
+    command: string;
+    [key: string]: unknown;
+  }): Promise<void> {
     if (!this.connectionService || !this.context) {
       return;
     }
@@ -225,18 +249,32 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
 
       case "saveConnection": {
         const mode = message.mode === "public" ? "public" : "local";
-        const ngrokAuthtoken = typeof message.ngrokAuthtoken === "string" ? message.ngrokAuthtoken.trim() : "";
-        const ngrokDomain = typeof message.ngrokDomain === "string" ? message.ngrokDomain.trim() : "";
+        const ngrokAuthtoken =
+          typeof message.ngrokAuthtoken === "string"
+            ? message.ngrokAuthtoken.trim()
+            : "";
+        const ngrokDomain =
+          typeof message.ngrokDomain === "string"
+            ? message.ngrokDomain.trim()
+            : "";
 
         const config = vscode.workspace.getConfiguration("localbridge");
 
         // Save connection mode preference
-        await config.update("ngrok.enabled", mode === "public", vscode.ConfigurationTarget.Global);
+        await config.update(
+          "ngrok.enabled",
+          mode === "public",
+          vscode.ConfigurationTarget.Global,
+        );
 
         const publicProvider =
           message.publicProvider === "cloudflare" ? "cloudflare" : "ngrok";
         if (mode === "public") {
-          await config.update("public.provider", publicProvider, vscode.ConfigurationTarget.Global);
+          await config.update(
+            "public.provider",
+            publicProvider,
+            vscode.ConfigurationTarget.Global,
+          );
         }
 
         // Save ngrok credentials securely if provided
@@ -246,11 +284,18 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
 
         // Save static domain if provided
         if (ngrokDomain !== undefined) {
-          await config.update("ngrok.domain", ngrokDomain, vscode.ConfigurationTarget.Global);
+          await config.update(
+            "ngrok.domain",
+            ngrokDomain,
+            vscode.ConfigurationTarget.Global,
+          );
         }
 
         // Mark setup complete
-        await this.context.globalState.update("localbridge.hasCompletedSetup", true);
+        await this.context.globalState.update(
+          "localbridge.hasCompletedSetup",
+          true,
+        );
 
         // Switch to running view and start/restart connection
         this.currentStep = "running";
@@ -274,7 +319,10 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         break;
 
       case "openSettings":
-        await vscode.commands.executeCommand("workbench.action.openSettings", "@ext:Darshangupta.localbridge");
+        await vscode.commands.executeCommand(
+          "workbench.action.openSettings",
+          "@ext:Darshangupta.localbridge",
+        );
         break;
 
       case "openPermissions":
@@ -301,7 +349,9 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         const level = message.level as ToolPermissionLevel;
         if (
           tool &&
-          (level === "always_allow" || level === "needs_approval" || level === "blocked")
+          (level === "always_allow" ||
+            level === "needs_approval" ||
+            level === "blocked")
         ) {
           this.connectionService.getToolPermissionStore().setLevel(tool, level);
           await this.renderHtml();
@@ -312,7 +362,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       case "resetAllPermissions": {
         const confirm = await vscode.window.showWarningMessage(
           "Reset all tool permissions to Needs Approval?",
-          "Reset"
+          "Reset",
         );
         if (confirm === "Reset") {
           this.connectionService.getToolPermissionStore().resetAll();
@@ -341,7 +391,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         const currentPort = config.get<number>("mcp.port", 0);
         const input = await vscode.window.showInputBox({
           title: "LocalBridge MCP Port",
-          prompt: "Enter a port number for the local MCP server (0 = pick a free port automatically)",
+          prompt:
+            "Enter a port number for the local MCP server (0 = pick a free port automatically)",
           value: currentPort === 0 ? "" : String(currentPort),
           validateInput: (v) => {
             if (!v.trim() || v.trim() === "0") {
@@ -357,7 +408,11 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
 
         if (input !== undefined) {
           const newPort = input.trim() === "" ? 0 : parseInt(input.trim(), 10);
-          await config.update("mcp.port", newPort, vscode.ConfigurationTarget.Global);
+          await config.update(
+            "mcp.port",
+            newPort,
+            vscode.ConfigurationTarget.Global,
+          );
           await this.connectionService.restart();
           await this.renderHtml();
         }
@@ -377,19 +432,31 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
     const state = this.connectionService.getPanelState();
     const config = vscode.workspace.getConfiguration("localbridge");
     const ngrokEnabled = config.get<boolean>("ngrok.enabled", false);
-    const publicProvider = config.get<PublicTunnelProvider>("public.provider", "ngrok");
+    const publicProvider = config.get<PublicTunnelProvider>(
+      "public.provider",
+      "ngrok",
+    );
     const ngrokDomain = config.get<string>("ngrok.domain", "");
     const resolvedNgrokToken = await resolveNgrokAuthtokenSecure(
       this.context,
-      config.get<string>("ngrok.authtoken", "")
+      config.get<string>("ngrok.authtoken", ""),
     );
-    const hasNgrokToken = Boolean(resolvedNgrokToken) || (await hasNgrokAuthtokenSecure(this.context));
-    const ngrokTokenPreview = resolvedNgrokToken ? maskSecretPreview(resolvedNgrokToken) : undefined;
-    const hasCompletedSetup = this.context.globalState.get<boolean>("localbridge.hasCompletedSetup", false);
+    const hasNgrokToken =
+      Boolean(resolvedNgrokToken) ||
+      (await hasNgrokAuthtokenSecure(this.context));
+    const ngrokTokenPreview = resolvedNgrokToken
+      ? maskSecretPreview(resolvedNgrokToken)
+      : undefined;
+    const hasCompletedSetup = this.context.globalState.get<boolean>(
+      "localbridge.hasCompletedSetup",
+      false,
+    );
 
     const friendlyErr = formatFriendlyError(state.error, state.localPort);
 
-    const permissionLevels = this.connectionService.getToolPermissionStore().snapshot();
+    const permissionLevels = this.connectionService
+      .getToolPermissionStore()
+      .snapshot();
 
     const baseData = {
       step: this.currentStep,
@@ -398,7 +465,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       mcpRunning: state.mcpRunning,
       endpointUrl: state.publicUrl,
       localPort: state.localPort,
-      connectionMode: state.connectionMode ?? (ngrokEnabled ? "public" : "local"),
+      connectionMode:
+        state.connectionMode ?? (ngrokEnabled ? "public" : "local"),
       publicProvider: state.publicProvider ?? publicProvider,
       turboMode: state.turboMode ?? false,
       setupPublicProvider: publicProvider,
@@ -412,7 +480,9 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
 
     for (const webview of this.getActiveWebviews()) {
       const logoUri = webview
-        .asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, PUBLIC_DIR, BRAND_PNG))
+        .asWebviewUri(
+          vscode.Uri.joinPath(this.context.extensionUri, PUBLIC_DIR, BRAND_PNG),
+        )
         .toString();
       webview.html = this.generateHtml({
         ...baseData,
@@ -976,6 +1046,28 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       padding: 9px 14px;
       font-size: 13px;
     }
+    .btn-grid-2x2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .btn-grid-2x2 button {
+      width: 100%;
+      min-height: 36px;
+      padding: 7px 8px;
+      font-size: 12px;
+      line-height: 1.25;
+      white-space: normal;
+      text-align: center;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .guide-box a {
+      color: var(--vscode-textLink-foreground, #60a5fa);
+      text-decoration: underline;
+    }
     .btn-icon {
       opacity: 0.9;
       font-size: 14px;
@@ -1296,7 +1388,10 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       case "setup":
         return this.renderSetupView(data);
       case "permissions":
-        return renderPermissionsScreenBody(data.permissionLevels, data.turboMode);
+        return renderPermissionsScreenBody(
+          data.permissionLevels,
+          data.turboMode,
+        );
       case "running":
       default:
         return this.renderRunningView(data);
@@ -1521,8 +1616,16 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
     friendlyError?: FriendlyError;
     warning?: string;
   }): string {
-    const { mcpRunning, endpointUrl, connectionMode, publicProvider, turboMode, workspaceName, friendlyError, warning } =
-      data;
+    const {
+      mcpRunning,
+      endpointUrl,
+      connectionMode,
+      publicProvider,
+      turboMode,
+      workspaceName,
+      friendlyError,
+      warning,
+    } = data;
 
     let statusClass = "stopped";
     let statusText = "Stopped";
@@ -1573,7 +1676,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
                 : ""
             }
             ${
-              friendlyError.type === "ngrok" || friendlyError.type === "cloudflare"
+              friendlyError.type === "ngrok" ||
+              friendlyError.type === "cloudflare"
                 ? `<button class="secondary" onclick="post('openSettings')">Check Settings</button>`
                 : ""
             }
@@ -1598,7 +1702,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         turboMode
           ? `
         <div class="alert alert-turbo">
-          ⚡ <strong>Turbo Mode is ACTIVE</strong> — Gemini, Claude, and ChatGPT operations execute without VS Code approval prompts.
+          <strong>Turbo Mode is ACTIVE</strong>  Gemini, Claude, and ChatGPT operations execute without VS Code approval prompts.
         </div>
       `
           : ""
@@ -1617,7 +1721,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
           <span class="info-label">Turbo Mode</span>
           <span class="info-value">${
             turboMode
-              ? `<span class="turbo-pill-on">⚡ ACTIVE</span>`
+              ? `<span class="turbo-pill-on"> ACTIVE</span>`
               : `<span class="turbo-pill-off">Off (prompts active)</span>`
           }</span>
         </div>
@@ -1626,18 +1730,18 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       <div class="endpoint-card">
         <div class="section-title">MCP Endpoint</div>
         <div class="endpoint-box${endpointMuted ? " muted" : ""}">${escapeHtml(displayEndpoint)}</div>
-        <div class="btn-stack">
-          <button class="primary" onclick="post('copyEndpoint')" ${!endpointUrl ? "disabled" : ""}>
-            <span class="btn-icon" aria-hidden="true">⎘</span> Copy MCP Endpoint
+        <div class="btn-grid-2x2">
+          <button class="primary" onclick="post('copyEndpoint')" title="Copy MCP Endpoint" ${!endpointUrl ? "disabled" : ""}>
+            <span class="btn-icon" aria-hidden="true">⎘</span> Copy Endpoint
           </button>
-          <button class="secondary" onclick="post('copyAuthenticatedEndpoint')" ${!endpointUrl ? "disabled" : ""}>
-            Copy with Token (Claude)
+          <button class="secondary" onclick="post('copyAuthenticatedEndpoint')" title="Copy MCP Endpoint with Token (Claude / ChatGPT)" ${!endpointUrl ? "disabled" : ""}>
+            Copy for Claude
           </button>
-          <button class="secondary" onclick="post('copyGeminiConfig')" ${!endpointUrl ? "disabled" : ""}>
-            Copy Config (Gemini CLI)
+          <button class="secondary" onclick="post('copyGeminiConfig')" title="Copy MCP Config (Gemini CLI)" ${!endpointUrl ? "disabled" : ""}>
+            Copy Gemini CLI
           </button>
-          <button class="secondary" onclick="post('copyAuthToken')" ${!endpointUrl ? "disabled" : ""}>
-            Copy Auth Token (for OAuth)
+          <button class="secondary" onclick="post('copyAuthToken')" title="Copy Auth Token (for Gemini Web OAuth)" ${!endpointUrl ? "disabled" : ""}>
+            Copy Auth Token
           </button>
         </div>
         <div class="guide-box">
@@ -1647,6 +1751,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
             <li><strong>Claude / ChatGPT:</strong> Add a remote MCP connector with <strong>No sign-in</strong> and paste <strong>Copy with Token (Claude)</strong>.</li>
             <li><strong>Gemini CLI:</strong> Click <strong>Copy Config (Gemini CLI)</strong> and paste into <code>~/.gemini/settings.json</code>.</li>
           </ol>
+          <p class="helper-text" style="margin-top: 8px;">Visit <a href="https://localbridge.widgetkraft.com/" target="_blank" rel="noopener noreferrer">LocalBridge</a> for more info.</p>
         </div>
       </div>
 
@@ -1654,7 +1759,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         mcpRunning
           ? `
         <div class="control-grid">
-          <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')">⚡ Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
+          <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')"> Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
           <button class="secondary" onclick="post('openPermissions')">Configure Permissions</button>
           <button class="secondary" onclick="post('openSettings')">Open Settings</button>
           <button class="secondary" onclick="post('goToStep', { step: 'setup' })">Configure Connection</button>
@@ -1664,7 +1769,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       `
           : `
         <div class="control-row-three">
-          <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')">⚡ Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
+          <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')">Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
           <button class="secondary" onclick="post('openPermissions')">Configure Permissions</button>
           <button class="secondary" onclick="post('openSettings')">Open Settings</button>
           <button class="secondary" onclick="post('goToStep', { step: 'setup' })">Configure Connection</button>

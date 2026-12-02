@@ -85,7 +85,7 @@ export async function showStatusMenu(connectionService: ConnectionService): Prom
   // Action: Toggle Turbo Mode
   const turbo = connectionService.isTurboMode();
   items.push({
-    label: turbo ? "$(zap) Turbo Mode: ON (Click to disable)" : "$(zap) Enable Turbo Mode (Auto-approve all)",
+    label: turbo ? "$(zap) Turbo Mode: ON (Click to disable)" : "$(zap) Enable Turbo Mode",
     detail: turbo
       ? "All file, terminal, and HTTP operations run without VS Code prompts"
       : "Skip all VS Code approval dialogs for Gemini, Claude, and ChatGPT",

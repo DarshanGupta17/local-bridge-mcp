@@ -28,7 +28,7 @@ export function renderPermissionsScreenBody(
       <p class="perm-lead">Applies to MCP clients (ChatGPT, Claude, Gemini, etc.) using LocalBridge. <strong>Always Allow</strong> skips LocalBridge approval dialogs for that tool. Hard command blocks still apply.</p>
       <div class="perm-toolbar">
         <button type="button" class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')">
-          ⚡ Turbo Mode: ${turboMode ? "ON (Auto-Approve All)" : "OFF"}
+          Turbo Mode: ${turboMode ? "ON " : "OFF"}
         </button>
         <button type="button" class="secondary" onclick="post('resetAllPermissions')">Reset all to Needs Approval</button>
       </div>
