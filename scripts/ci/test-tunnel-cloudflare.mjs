@@ -5,7 +5,7 @@ import * as http from "node:http";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createCiLogger } from "./logger.mjs";
-import { fetchWithRetries } from "./http-probe.mjs";
+import { fetchWithRetries, isDnsProbeFailure, waitForPublicDns } from "./http-probe.mjs";
 import { fail, withTimeout, skip } from "./skip.mjs";
 
 console.log("=== Test 2b: Cloudflare quick tunnel ===");
@@ -53,7 +53,18 @@ try {
   );
 
   const url = tunnel.connectorUrl.replace(/\/mcp$/, "");
+  const publicHost = new URL(url).hostname;
   const isDarwinCi = process.env.CI === "true" && process.platform === "darwin";
+
+  await withTimeout(
+    waitForPublicDns(publicHost, {
+      attempts: isDarwinCi ? 48 : 24,
+      intervalMs: isDarwinCi ? 5000 : 3000,
+    }),
+    isDarwinCi ? 300_000 : 120_000,
+    "trycloudflare DNS propagation"
+  );
+
   await withTimeout(
     fetchWithRetries(url, {
       attempts: isDarwinCi ? 24 : 16,
@@ -72,7 +83,10 @@ try {
   await tunnel.stop();
 } catch (err) {
   const msg = err instanceof Error ? err.message : String(err);
-  if (/network|timed out|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|ECONNRESET/i.test(msg)) {
+  if (
+    /network|timed out|ETIMEDOUT|ECONNRESET/i.test(msg) ||
+    isDnsProbeFailure(msg)
+  ) {
     skip(`Cloudflare quick tunnel unavailable on runner: ${msg}`);
   }
   fail(`Cloudflare tunnel test failed: ${msg}`);

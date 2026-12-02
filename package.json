@@ -2,7 +2,7 @@
   "name": "localbridge",
   "displayName": "LocalBridge",
   "description": "Local Bridge for VS Code: connect Claude, ChatGPT, Gemini, and other MCP clients to your workspace with authenticated tools for files, git, terminal, tests, and diagnostics.",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "publisher": "Darshangupta",
   "license": "LICENSE",
   "homepage": "https://localbridge.widgetkraft.com",
