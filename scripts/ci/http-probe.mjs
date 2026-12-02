@@ -2,9 +2,45 @@
  * Retry HTTPS/HTTP probes — trycloudflare.com can lag after the URL is printed.
  */
 import { spawnSync } from "node:child_process";
+import dns from "node:dns/promises";
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function isDnsProbeFailure(message) {
+  return /ENOTFOUND|ECONNREFUSED|getaddrinfo|Could not resolve host|nodename nor servname provided|Name or service not known/i.test(
+    message
+  );
+}
+
+export async function waitForPublicDns(hostname, options = {}) {
+  const { attempts = 40, intervalMs = 5000 } = options;
+  let lastError = "unknown";
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      await dns.lookup(hostname);
+      if (process.env.CI === "true" && attempt > 1) {
+        console.log(`[LocalBridge-CI] DNS ready for ${hostname} (attempt ${attempt}/${attempts})`);
+      }
+      return;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      if (process.env.CI === "true") {
+        console.log(
+          `[LocalBridge-CI] DNS wait ${attempt}/${attempts}: ${hostname} not resolvable yet (${lastError})`
+        );
+      }
+      if (attempt < attempts) {
+        await sleep(intervalMs);
+      }
+    }
+  }
+
+  throw new Error(
+    `getaddrinfo ENOTFOUND ${hostname} (DNS not resolved after ${attempts} attempts; last: ${lastError})`
+  );
 }
 
 /**
