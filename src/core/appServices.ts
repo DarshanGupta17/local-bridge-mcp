@@ -10,6 +10,7 @@ import { WorkspaceManager } from "../security/workspaceManager.js";
 import { gitProviderForRoot } from "../git/gitContextProvider.js";
 import type { GitContextProvider } from "../git/gitContextProvider.js";
 import { ToolPermissionStore } from "../security/toolPermissions.js";
+import { EditHistoryStore } from "../workspace/editing.js";
 
 export class AppServices {
   readonly auth: AuthenticationManager;
@@ -21,6 +22,7 @@ export class AppServices {
   executionLimits!: ExecutionLimits;
   processes!: ProcessManager;
   readonly toolPermissions: ToolPermissionStore;
+  readonly editHistory = new EditHistoryStore(30);
 
   private constructor(
     readonly vscodeContext: vscode.ExtensionContext,

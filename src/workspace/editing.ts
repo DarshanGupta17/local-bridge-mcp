@@ -326,9 +326,21 @@ export interface EditSnapshot {
 export class EditHistoryStore {
   private readonly stack: EditSnapshot[] = [];
   private readonly maxEntries: number;
+  private readonly listeners = new Set<() => void>();
 
   constructor(maxEntries = 30) {
     this.maxEntries = maxEntries;
+  }
+
+  onDidChange(listener: () => void): { dispose(): void } {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
   }
 
   record(snapshot: EditSnapshot): void {
@@ -336,15 +348,30 @@ export class EditHistoryStore {
     if (this.stack.length > this.maxEntries) {
       this.stack.shift();
     }
+    this.notify();
+  }
+
+  peekLatest(): EditSnapshot | undefined {
+    return this.stack[this.stack.length - 1];
+  }
+
+  get size(): number {
+    return this.stack.length;
   }
 
   popLatest(targetPath?: string): EditSnapshot | undefined {
     if (!targetPath) {
-      return this.stack.pop();
+      const popped = this.stack.pop();
+      if (popped) {
+        this.notify();
+      }
+      return popped;
     }
     for (let i = this.stack.length - 1; i >= 0; i--) {
       if (this.stack[i].path === targetPath) {
-        return this.stack.splice(i, 1)[0];
+        const popped = this.stack.splice(i, 1)[0];
+        this.notify();
+        return popped;
       }
     }
     return undefined;

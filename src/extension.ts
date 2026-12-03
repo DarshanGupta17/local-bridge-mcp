@@ -68,6 +68,10 @@ function registerCommands(context: vscode.ExtensionContext): void {
       withBoot(() => connectionService?.toggleTurboMode().then(() => undefined))
     ),
     vscode.commands.registerCommand(
+      "localbridge.undoLastEdit",
+      withBoot(() => connectionService?.undoLastEdit())
+    ),
+    vscode.commands.registerCommand(
       "localbridge.statusMenu",
       withBoot(async () => {
         if (connectionService) {

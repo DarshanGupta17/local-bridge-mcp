@@ -92,6 +92,14 @@ export async function showStatusMenu(connectionService: ConnectionService): Prom
     action: () => connectionService.toggleTurboMode().then(() => undefined),
   });
 
+  if (state.lastEditedFile) {
+    items.push({
+      label: "$(discard) Undo Last AI Edit",
+      detail: `Revert ${state.lastEditedFile} (${state.undoableEditCount ?? 1} in history)`,
+      action: () => connectionService.undoLastEdit(),
+    });
+  }
+
   // Action: Open Settings
   items.push({
     label: "$(gear) Open Settings",
