@@ -89,6 +89,10 @@
         "title": "LocalBridge: Toggle Turbo Mode (Auto-Approve All)"
       },
       {
+        "command": "localbridge.undoLastEdit",
+        "title": "LocalBridge: Undo Last AI Edit"
+      },
+      {
         "command": "localbridge.start",
         "title": "LocalBridge: Start"
       },

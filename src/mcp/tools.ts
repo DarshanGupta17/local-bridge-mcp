@@ -15,7 +15,6 @@ import { globWorkspaceFiles } from "../workspace/glob.js";
 import {
   applyPatchHunks,
   applySurgicalEdit,
-  EditHistoryStore,
   parseBeginPatch,
 } from "../workspace/editing.js";
 import {
@@ -40,7 +39,7 @@ export interface ToolHandlersContext {
 
 export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): void {
   const security = () => ctx.services.security;
-  const editHistory = new EditHistoryStore(30);
+  const editHistory = ctx.services.editHistory;
 
   server.registerTool(
     "read_file",
@@ -508,6 +507,13 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
         const parentDirsToCreate =
           parentDir && parentDir !== "." ? await missingDirectoryChain(resolved.fs, parentDir) : [];
         await resolved.fs.createFileWithParentsAtomic(resolved.relativePath, content, parentDirsToCreate);
+        editHistory.record({
+          path: resolved.displayPath,
+          previousContent: null,
+          existed: false,
+          tool: "create_file",
+          timestamp: Date.now(),
+        });
         ctx.services.context.recordAutomaticFact(`${resolved.displayPath} created`);
         return ok(`Successfully created ${resolved.displayPath}`);
       });
@@ -543,7 +549,17 @@ export function registerMcpTools(server: McpServer, ctx: ToolHandlersContext): v
             "File changed while the operation was awaiting approval. Deletion was not applied."
           );
         }
+        const snapshot = await resolved.fs.readFileIfExists(resolved.relativePath).catch(() => undefined);
         await resolved.fs.deleteFile(resolved.relativePath);
+        if (snapshot !== undefined) {
+          editHistory.record({
+            path: resolved.displayPath,
+            previousContent: snapshot,
+            existed: true,
+            tool: "delete_file",
+            timestamp: Date.now(),
+          });
+        }
         ctx.services.context.recordAutomaticFact(`${resolved.displayPath} deleted`);
         return ok(`Successfully deleted ${resolved.displayPath}`);
       });

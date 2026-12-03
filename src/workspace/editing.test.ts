@@ -58,14 +58,22 @@ describe("parseBeginPatch & applyPatchHunks", () => {
 });
 
 describe("EditHistoryStore", () => {
-  it("pops latest or path-specific snapshots", () => {
+  it("pops latest or path-specific snapshots and notifies listeners", () => {
     const store = new EditHistoryStore();
+    let changes = 0;
+    const sub = store.onDidChange(() => changes++);
     store.record({ path: "a.ts", previousContent: "1", existed: true, tool: "edit_file", timestamp: 1 });
     store.record({ path: "b.ts", previousContent: "2", existed: true, tool: "edit_file", timestamp: 2 });
+
+    assert.equal(store.size, 2);
+    assert.equal(store.peekLatest()?.path, "b.ts");
 
     const poppedA = store.popLatest("a.ts");
     assert.equal(poppedA?.previousContent, "1");
     const poppedB = store.popLatest();
     assert.equal(poppedB?.path, "b.ts");
+    assert.equal(store.size, 0);
+    assert.equal(changes, 4);
+    sub.dispose();
   });
 });

@@ -22,6 +22,8 @@ export interface ConnectorPanelState {
   connectionMode?: "public" | "local";
   publicProvider?: PublicTunnelProvider;
   turboMode?: boolean;
+  lastEditedFile?: string;
+  undoableEditCount?: number;
   warning?: string;
   error?: string;
 }
@@ -49,6 +51,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
   private ensureBoot: (() => Promise<void>) | undefined;
   private onSidebarOpen: (() => void | Promise<void>) | undefined;
   private permissionStoreSub: vscode.Disposable | undefined;
+  private editHistorySub: { dispose(): void } | undefined;
 
   readonly viewType = "localbridge.sidebar";
 
@@ -110,6 +113,14 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       .getToolPermissionStore()
       .onDidChange(() => {
         if (this.currentStep === "permissions") {
+          void this.renderHtml();
+        }
+      });
+    this.editHistorySub?.dispose();
+    this.editHistorySub = connectionService
+      .getEditHistoryStore()
+      .onDidChange(() => {
+        if (this.currentStep === "running") {
           void this.renderHtml();
         }
       });
@@ -335,6 +346,11 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         await this.renderHtml();
         break;
 
+      case "undoLastEdit":
+        await this.connectionService.undoLastEdit();
+        await this.renderHtml();
+        break;
+
       case "clearNgrokToken":
         await clearNgrokAuthtoken(this.context);
         await this.renderHtml();
@@ -469,6 +485,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         state.connectionMode ?? (ngrokEnabled ? "public" : "local"),
       publicProvider: state.publicProvider ?? publicProvider,
       turboMode: state.turboMode ?? false,
+      lastEditedFile: state.lastEditedFile,
+      undoableEditCount: state.undoableEditCount ?? 0,
       setupPublicProvider: publicProvider,
       hasNgrokToken,
       ngrokTokenPreview,
@@ -503,6 +521,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
     connectionMode: "public" | "local";
     publicProvider?: PublicTunnelProvider;
     turboMode: boolean;
+    lastEditedFile?: string;
+    undoableEditCount: number;
     setupPublicProvider: PublicTunnelProvider;
     hasNgrokToken: boolean;
     ngrokTokenPreview?: string;
@@ -523,6 +543,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       connectionMode,
       publicProvider,
       turboMode,
+      lastEditedFile,
+      undoableEditCount,
       setupPublicProvider,
       hasNgrokToken,
       ngrokTokenPreview,
@@ -1254,6 +1276,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       connectionMode,
       publicProvider,
       turboMode,
+      lastEditedFile,
+      undoableEditCount,
       setupPublicProvider,
       hasNgrokToken,
       ngrokTokenPreview,
@@ -1373,6 +1397,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
     connectionMode: "public" | "local";
     publicProvider?: PublicTunnelProvider;
     turboMode: boolean;
+    lastEditedFile?: string;
+    undoableEditCount: number;
     setupPublicProvider: PublicTunnelProvider;
     hasNgrokToken: boolean;
     ngrokTokenPreview?: string;
@@ -1575,8 +1601,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
           <div class="guide-box">
             <div class="guide-title">How to get &amp; add your ngrok config</div>
             <ol class="guide-steps">
-              <li>Open <strong>dashboard.ngrok.com</strong> → <strong>Your Authtoken</strong> → copy and paste it above (persisted securely in VS Code SecretStorage).</li>
-              <li><em>Optional:</em> Go to <strong>Cloud Edge → Domains</strong> to claim a free static domain (e.g. <code>your-name.ngrok-free.app</code>) so your MCP URL never changes.</li>
+              <li>Open <a href="https://dashboard.ngrok.com/get-started/your-authtoken" target="_blank" rel="noopener noreferrer">dashboard.ngrok.com</a> → <strong>Your Authtoken</strong> → copy and paste it above (persisted securely in VS Code SecretStorage).</li>
+              <li><strong>Keep your URL permanent:</strong> Claim 1 free static domain at <a href="https://dashboard.ngrok.com/domains" target="_blank" rel="noopener noreferrer">dashboard.ngrok.com/domains</a> (e.g. <code>your-name.ngrok-free.app</code>) and paste it above so you never have to re-add connectors after restarting VS Code.</li>
             </ol>
           </div>
         </div>
@@ -1612,7 +1638,10 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
     localPort?: number;
     connectionMode: "public" | "local";
     publicProvider?: PublicTunnelProvider;
+    ngrokDomain?: string;
     turboMode: boolean;
+    lastEditedFile?: string;
+    undoableEditCount: number;
     friendlyError?: FriendlyError;
     warning?: string;
   }): string {
@@ -1621,11 +1650,20 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       endpointUrl,
       connectionMode,
       publicProvider,
+      ngrokDomain,
       turboMode,
+      lastEditedFile,
+      undoableEditCount,
       workspaceName,
       friendlyError,
       warning,
     } = data;
+    const undoLabel = lastEditedFile
+      ? `↩ Undo: ${lastEditedFile.split("/").pop() ?? lastEditedFile}${undoableEditCount > 1 ? ` (${undoableEditCount})` : ""}`
+      : "↩ Undo Last Edit";
+    const undoTitle = lastEditedFile
+      ? `Revert last AI edit to ${lastEditedFile}`
+      : "No recent AI edits to undo";
 
     let statusClass = "stopped";
     let statusText = "Stopped";
@@ -1730,6 +1768,11 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
       <div class="endpoint-card">
         <div class="section-title">MCP Endpoint</div>
         <div class="endpoint-box${endpointMuted ? " muted" : ""}">${escapeHtml(displayEndpoint)}</div>
+        ${
+          connectionMode === "public" && publicProvider === "ngrok" && !ngrokDomain?.trim()
+            ? `<p class="helper-text" style="margin: -4px 0 10px 0;">💡 <strong>URL changes on restart?</strong> Claim 1 free permanent domain at <a href="https://dashboard.ngrok.com/domains" target="_blank" rel="noopener noreferrer" style="color: var(--vscode-textLink-foreground, #60a5fa);">dashboard.ngrok.com/domains</a> and add it in <strong>Configure Connection → Static Domain</strong>.</p>`
+            : ""
+        }
         <div class="btn-grid-2x2">
           <button class="primary" onclick="post('copyEndpoint')" title="Copy MCP Endpoint" ${!endpointUrl ? "disabled" : ""}>
             <span class="btn-icon" aria-hidden="true">⎘</span> Copy Endpoint
@@ -1747,9 +1790,9 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         <div class="guide-box">
           <div class="guide-title">How to connect your AI client</div>
           <ol class="guide-steps">
-            <li><strong>Gemini Web:</strong> <em>Connectors → + Custom → Connect to an MCP server</em> → paste <strong>Copy MCP Endpoint</strong>, leave Client ID &amp; Secret empty → <strong>Next</strong> → paste <strong>Auth Token</strong>.</li>
-            <li><strong>Claude / ChatGPT:</strong> Add a remote MCP connector with <strong>No sign-in</strong> and paste <strong>Copy with Token (Claude)</strong>.</li>
-            <li><strong>Gemini CLI:</strong> Click <strong>Copy Config (Gemini CLI)</strong> and paste into <code>~/.gemini/settings.json</code>.</li>
+            <li><strong>Gemini Web:</strong> <em>Connectors → + Custom → Connect to an MCP server</em> → paste <strong>Copy Endpoint</strong>, leave Client ID &amp; Secret empty → <strong>Next</strong> → paste <strong>Copy Auth Token</strong>.</li>
+            <li><strong>Claude / ChatGPT / Grok:</strong> Add a remote MCP connector with <strong>No sign-in</strong> and paste <strong>Copy for Claude</strong> (or use <code>Authorization: Bearer &lt;token&gt;</code>).</li>
+            <li><strong>Gemini CLI:</strong> Click <strong>Copy Gemini CLI</strong> and paste into <code>~/.gemini/settings.json</code>.</li>
           </ol>
           <p class="helper-text" style="margin-top: 8px;">Visit <a href="https://localbridge.widgetkraft.com/" target="_blank" rel="noopener noreferrer">LocalBridge</a> for more info.</p>
         </div>
@@ -1759,7 +1802,8 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
         mcpRunning
           ? `
         <div class="control-grid">
-          <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')"> Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
+          <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')">Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
+          <button class="secondary" onclick="post('undoLastEdit')" title="${escapeHtml(undoTitle)}" ${!lastEditedFile ? "disabled" : ""}>${escapeHtml(undoLabel)}</button>
           <button class="secondary" onclick="post('openPermissions')">Configure Permissions</button>
           <button class="secondary" onclick="post('openSettings')">Open Settings</button>
           <button class="secondary" onclick="post('goToStep', { step: 'setup' })">Configure Connection</button>
@@ -1770,6 +1814,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
           : `
         <div class="control-row-three">
           <button class="${turboMode ? "primary" : "secondary"}" onclick="post('toggleTurboMode')">Turbo Mode: ${turboMode ? "ON" : "OFF"}</button>
+          <button class="secondary" onclick="post('undoLastEdit')" title="${escapeHtml(undoTitle)}" ${!lastEditedFile ? "disabled" : ""}>${escapeHtml(undoLabel)}</button>
           <button class="secondary" onclick="post('openPermissions')">Configure Permissions</button>
           <button class="secondary" onclick="post('openSettings')">Open Settings</button>
           <button class="secondary" onclick="post('goToStep', { step: 'setup' })">Configure Connection</button>
@@ -1782,6 +1827,7 @@ export class ConnectorPanel implements vscode.WebviewViewProvider {
 
   dispose(): void {
     this.permissionStoreSub?.dispose();
+    this.editHistorySub?.dispose();
     this.panel?.dispose();
     this.panel = undefined;
   }

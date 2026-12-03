@@ -62,6 +62,10 @@ export class ConnectionService {
     return this.services.toolPermissions;
   }
 
+  getEditHistoryStore() {
+    return this.services.editHistory;
+  }
+
   getPanelState(): ConnectorPanelState {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const workspaceName =
@@ -76,9 +80,39 @@ export class ConnectionService {
       connectionMode: this.connectionMode,
       publicProvider: this.publicProvider,
       turboMode: this.isTurboMode(),
+      lastEditedFile: this.services.editHistory.peekLatest()?.path,
+      undoableEditCount: this.services.editHistory.size,
       warning: this.lastWarning,
       error: this.lastError,
     };
+  }
+
+  async undoLastEdit(): Promise<void> {
+    const snap = this.services.editHistory.popLatest();
+    if (!snap) {
+      vscode.window.showInformationMessage("No recent AI edits to undo.");
+      return;
+    }
+
+    try {
+      const resolved = await this.services.security.resolvePath(snap.path);
+      if (snap.existed && snap.previousContent !== null) {
+        await resolved.fs.writeFileAtomic(resolved.relativePath, snap.previousContent, {});
+        vscode.window.showInformationMessage(`Reverted ${resolved.displayPath} (from ${snap.tool}).`);
+      } else if (await resolved.fs.fileExists(resolved.relativePath)) {
+        await resolved.fs.deleteFile(resolved.relativePath);
+        vscode.window.showInformationMessage(
+          `Removed newly created ${resolved.displayPath} (from ${snap.tool}).`
+        );
+      } else {
+        vscode.window.showInformationMessage(`Nothing to revert for ${resolved.displayPath}.`);
+      }
+      this.panel.update();
+    } catch (err: unknown) {
+      this.services.editHistory.record(snap);
+      const message = err instanceof Error ? err.message : String(err);
+      vscode.window.showErrorMessage(`Undo failed: ${message}`);
+    }
   }
 
   isTurboMode(): boolean {
